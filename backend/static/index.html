@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Battery Pack Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">⚡</span>
+    <div class="brand-text">
+      <h1>Battery Pack Monitor</h1>
+      <p>20 cells &middot; Modbus + MQTT link</p>
+    </div>
+  </div>
+
+  <div class="top-actions">
+    <div class="status-pill" id="conn-pill">
+      <span class="dot"></span>
+      <span id="conn-label">Connecting&hellip;</span>
+    </div>
+    <button class="btn btn-primary" id="btn-deploy">Deploy Edge Update</button>
+    <button class="btn btn-danger-outline" id="btn-deploy-bug">Test Rollback (broken build)</button>
+  </div>
+</header>
+
+<p class="pipeline-hint">Click any box below to see what's happening inside it.</p>
+
+<main>
+
+  <section class="panel pipeline-panel">
+    <h2 class="panel-title">Data Path</h2>
+    <div class="pipeline-wrap" dir="ltr">
+      <svg id="pipeline-svg" viewBox="0 0 1050 340" preserveAspectRatio="xMidYMid meet">
+        <!-- static connector lines (endpoints match node box edges exactly) -->
+        <path id="line-1" class="wire" d="M 200 120 L 260 120"></path>
+        <path id="line-2" class="wire" d="M 380 120 L 440 120"></path>
+        <path id="line-3" class="wire" d="M 580 120 L 660 120"></path>
+        <path id="line-4" class="wire" d="M 780 120 L 860 120"></path>
+        <path id="line-candidate" class="wire wire-candidate" d="M 510 170 L 510 240 L 720 240 L 720 170"></path>
+
+        <!-- nodes -->
+        <g class="node node-clickable" id="node-batteries" data-node="batteries" transform="translate(20,70)">
+          <rect class="node-box" width="180" height="100" rx="14"></rect>
+          <text class="node-icon" x="90" y="45" text-anchor="middle">🔋</text>
+          <text class="node-label" x="90" y="80" text-anchor="middle">20 Batteries</text>
+        </g>
+
+        <g class="node node-clickable" id="node-modbus" data-node="modbus" transform="translate(260,70)">
+          <rect class="node-box" width="120" height="100" rx="14"></rect>
+          <text class="node-icon" x="60" y="40" text-anchor="middle">🔌</text>
+          <text class="node-label" x="60" y="74" text-anchor="middle">Modbus</text>
+          <text class="node-sub" x="60" y="92" text-anchor="middle">request ⇄ response</text>
+        </g>
+
+        <g class="node node-clickable" id="node-edge" data-node="edge" transform="translate(440,70)">
+          <rect class="node-box" width="140" height="100" rx="14"></rect>
+          <text class="node-icon" x="70" y="42" text-anchor="middle">📡</text>
+          <text class="node-label" x="70" y="76" text-anchor="middle">Embedded Gateway</text>
+          <text class="node-sub" id="edge-version-label" x="70" y="94" text-anchor="middle">v—</text>
+        </g>
+
+        <g class="node node-clickable" id="node-broker" data-node="broker" transform="translate(660,70)">
+          <rect class="node-box" width="120" height="100" rx="14"></rect>
+          <text class="node-icon" x="60" y="45" text-anchor="middle">🧭</text>
+          <text class="node-label" x="60" y="80" text-anchor="middle">EMQX</text>
+        </g>
+
+        <g class="node node-clickable" id="node-server" data-node="server" transform="translate(860,70)">
+          <rect class="node-box" width="150" height="100" rx="14"></rect>
+          <text class="node-icon" x="75" y="45" text-anchor="middle">🖥️</text>
+          <text class="node-label" x="75" y="80" text-anchor="middle">FastAPI Server</text>
+        </g>
+
+        <g class="node node-candidate node-clickable" id="node-candidate" data-node="candidate" transform="translate(410,220)" style="opacity:0">
+          <rect class="node-box node-box-candidate" width="200" height="70" rx="14"></rect>
+          <text class="node-icon" x="100" y="30" text-anchor="middle">🧪</text>
+          <text class="node-label" x="100" y="54" text-anchor="middle">Candidate build (testing)</text>
+        </g>
+
+        <!-- pulses injected by JS -->
+        <g id="pulse-layer"></g>
+      </svg>
+    </div>
+
+    <div class="ota-log" id="ota-log">
+      <div class="ota-log-title">OTA update status</div>
+      <div class="ota-log-body" id="ota-log-body">— No update run yet —</div>
+    </div>
+  </section>
+
+  <section class="panel batteries-panel">
+    <div class="panel-head">
+      <h2 class="panel-title">Battery State of Charge</h2>
+      <span class="last-update" id="last-update">—</span>
+    </div>
+    <div class="battery-grid" id="battery-grid"></div>
+  </section>
+
+</main>
+
+<!-- battery detail modal -->
+<div class="modal-backdrop" id="battery-modal-backdrop">
+  <div class="modal" id="battery-modal">
+    <div class="modal-head">
+      <h3 id="modal-title">Battery #—</h3>
+      <button class="modal-close" id="modal-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-row"><span>State of charge</span><strong id="modal-soc">—</strong></div>
+      <div class="modal-row"><span>Link status</span><strong id="modal-status">—</strong></div>
+      <div class="modal-row"><span>Source</span><strong>Modbus register on battery-sim, forwarded by the edge gateway over MQTT</strong></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-danger-outline" id="modal-disconnect">Disconnect this battery</button>
+      <button class="btn btn-primary" id="modal-connect">Reconnect this battery</button>
+    </div>
+    <p class="modal-hint">Disconnecting simulates this one battery physically dropping off the Modbus bus. Watch the card go grey and the server's "connected" count on this battery change live — everything else keeps updating normally.</p>
+  </div>
+</div>
+
+<!-- generic pipeline-node detail modal (server data / EMQX messages / edge logs & images / modbus info) -->
+<div class="modal-backdrop" id="node-modal-backdrop">
+  <div class="modal modal-wide" id="node-modal">
+    <div class="modal-head">
+      <h3 id="node-modal-title">—</h3>
+      <button class="modal-close" id="node-modal-close">&times;</button>
+    </div>
+    <div class="modal-tabs" id="node-modal-tabs"></div>
+    <div class="modal-body-wide" id="node-modal-body">—</div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

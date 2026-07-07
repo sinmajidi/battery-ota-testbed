@@ -1,0 +1,89 @@
+# Everything in this project is namespaced with a "batops-" prefix so it can
+# never collide with unrelated containers/networks already on the host
+# (e.g. another EMQX instance used by something else).
+
+name: batops
+
+networks:
+  batops-net:
+    name: batops-net
+
+services:
+
+  emqx:
+    image: emqx/emqx:5.6.1
+    container_name: batops-emqx
+    networks: [batops-net]
+    # Host ports changed because the standard EMQX ports were already in use
+    # on this machine. Internal, container-to-container traffic still uses
+    # the normal ports (1883 etc.) over the batops-net network.
+    ports:
+      - "18830:1883"    # MQTT
+      - "18831:8883"    # MQTT over TLS
+      - "18832:8083"    # MQTT over WebSocket
+      - "18833:8084"    # MQTT over secure WebSocket
+      - "18093:18083"   # EMQX web dashboard (default login admin / public)
+    restart: unless-stopped
+
+  battery-sim:
+    build: ./battery-sim
+    container_name: batops-battery-sim
+    networks: [batops-net]
+    restart: unless-stopped
+
+  edge:
+    build: ./edge
+    container_name: batops-edge
+    networks: [batops-net]
+    environment:
+      EDGE_ROLE: primary
+      EDGE_VERSION: "1.0.0"
+      SIMULATE_BUG: "false"
+      MQTT_HOST: emqx
+      MQTT_PORT: "1883"
+      MODBUS_HOST: battery-sim
+      MODBUS_PORT: "5020"
+      MQTT_CLIENT_ID: edge-primary
+    depends_on: [emqx, battery-sim]
+    restart: unless-stopped
+
+  # Has access to the Docker socket + the edge/ source tree so it can build a fresh
+  # edge image, run it as a candidate, health-check it over MQTT, then promote it
+  # (removing the old container) or roll it back (removing the candidate, old
+  # container stays untouched). All container names/network it manages are the
+  # batops-* ones below, so it never touches anything outside this project.
+  ota-agent:
+    build: ./ota-agent
+    container_name: batops-ota-agent
+    networks: [batops-net]
+    environment:
+      MQTT_HOST: emqx
+      MQTT_PORT: "1883"
+      IOT_NETWORK: batops-net
+      EDGE_SOURCE_PATH: /edge-src
+      PRIMARY_CONTAINER_NAME: batops-edge
+      CANDIDATE_CONTAINER_NAME: batops-edge-candidate
+      COMPOSE_PROJECT_NAME: batops
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./edge:/edge-src:ro
+    depends_on: [emqx]
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    container_name: batops-backend
+    networks: [batops-net]
+    environment:
+      MQTT_HOST: emqx
+      MQTT_PORT: "1883"
+      BATTERY_SIM_HOST: battery-sim
+      BATTERY_SIM_CONTROL_PORT: "5021"
+    ports:
+      - "8090:8000"     # web dashboard: http://localhost:8090
+    volumes:
+      # Read-only: the backend only lists images (to show what the OTA agent has
+      # built), it never builds or removes anything itself.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [emqx, battery-sim]
+    restart: unless-stopped
